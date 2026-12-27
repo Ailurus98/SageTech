@@ -1,59 +1,28 @@
-# SageTech Doom Scroll App   
+# Scrollana 2.1.0
 
-## Application link :
-https://drive.google.com/drive/folders/1VzSD8xm5vhSB5V3hxaWrm6OR7iPofp6e?usp=sharing 
-### 1.TURN OFF PLAY PROTECT
-### 2.GO TO APP INFO TOP RIGHT THREE DOT ALLOW RESTRICTED SETTINGS
-### 3.ALLOW OVERLAY
-### 4.ENABLE ACCESSEBILITY
+[Download the Android test build](https://github.com/Ailurus98/SageTech/releases/tag/v2.1.0)
 
-## About
+The liquid glass interface defaults to dark mode. Turn on **Settings → Light glass** for a plain white background. Glass rendering uses the Field Meter shader on Android 13 and newer with a drawable fallback on older devices. See [Field Meter license](FIELD-METER-LICENSE.txt).
 
-scrollana is a unique mobile application designed to help you become more mindful of your scrolling habits on social media and other apps. Instead of completely blocking your access to your favorite applications, SageTech takes a more gradual approach to help you develop healthier digital habits.
+A local Android scroll-distance meter for Android 9 and later. Choose apps, review the accessibility disclosure, then enable Scrollana in Android Accessibility settings. Scroll in a selected app and return to Today. Tap a weekday to inspect it. History covers today and the preceding 29 days.
 
-## Key Features
+The default target is 50 metres per local day. Settings lets you change it, calibrate against a physical ruler, disable reminders, or erase measurements. Non-interactive accessibility banners appear when crossing 50%, 75% and 100%. No separate draw-over-apps or Internet permission is requested.
 
-### 🔍 Scroll Tracking
-- Monitors how much you scroll in real-time
-- Converts scroll distance into relatable real-world measurements (e.g., "You've scrolled 2 humans tall" or "32 bananas long")
-- Persists scroll data between sessions
+## What counts
 
-### ⚠️ Progressive Intervention
-- As you scroll more, overlay warnings become increasingly visible and intrusive
-- Humorous yet pointed messages encourage you to be mindful of your scrolling
-- Designed to interrupt the "doom scrolling" cycle without preventing necessary app use
+The meter sums absolute vertical content displacement, including momentum, reversals and programmatic movement. It uses Android pixel deltas first. When unavailable, it compares recent nonnegative positions within the same package, window and view class. It drops exact repeated samples, resets position continuity after 1.5 seconds, and rejects single jumps beyond three display heights. It ignores visible row counts. Skipped events are diagnostic counts, not estimates of lost distance.
 
-### 👥 Social Accountability(to be build)
-- Connect with friends to compare scrolling habits
-- Leaderboard showcases friends who scroll the least
-- Friendly competition to encourage healthier digital behavior
+The reported vertical DPI converts pixels to metres. A ruler corrects the scale for future readings. Apps can coalesce or omit events, recycle positions, or report several lists under the same class. These limitations can cause both undercounts and overcounts. This is not finger travel or a clinical measure.
 
-## Why scrollana is Different
+Only daily totals, per-app distances, counts and preferences persist. Older days are pruned on the next recorded day. The original arbitrary pixel counter is not migrated.
 
-Unlike time-based app blockers or complete lockouts, SageTech allows you to:
-- Still use apps when you genuinely need them (reply to messages, check important updates)
-- Experience a gradually increasing "friction" that correlates directly with your scrolling behavior
-- Develop awareness of your habits through real-time feedback
-- Build better digital habits through gentle nudges rather than absolute restrictions
+## Windows build
 
-## How It Works
+Set JAVA_HOME to JDK 21 and install Android SDK platform 35 and build-tools 36.0.0. Run .\build.ps1 -SdkRoot "$env:LOCALAPPDATA\Android\Sdk" for the unsigned APK. Use .\build-local.ps1 with an existing Android debug keystore for local testing. Release distribution requires the matching release key for an in-place update of com.example.sagetech.
 
-1. scrollana runs in the background while you use other apps
-2. As you scroll, it tracks the distance and displays creative comparisons
-3. The overlay becomes more prominent the more you scroll
-4. Connect with friends to see who can maintain the healthiest scrolling habits
-5. Reset daily to give you a fresh start
+Run the standalone measurement checks with JDK 21:
 
-## Getting Started
+    javac -d build app/src/main/java/Motion.java tests/MotionTest.java
+    java -cp build com.example.sagetech.MotionTest
 
-Download from our published apk on github also give it all the permissions it needs 
-
-## Privacy
-
-SageTech values your privacy:
-- Your scrolling data is stored locally on your device
-- Only anonymized, aggregate data is shared with friends when you explicitly enable the social features
-- We never track the content you view, only the physical scrolling distance
-
-
-
+The original SageTech team project is preserved in Git history.
