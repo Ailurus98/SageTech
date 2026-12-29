@@ -22,11 +22,12 @@ public class MainActivity extends Activity {
     ScrollView scroll;
     int page,offset;
     LocalDate today;
-    Handler clock=new Handler();
-    Runnable refresh=new Runnable(){public void run(){
-        if(!LocalDate.now().equals(today) || live!=Tracker.connected) render();
-        clock.postDelayed(this,1000);
-    }};
+    private final Runnable connectionUpdate=()->render();
+    private final BroadcastReceiver dates=new BroadcastReceiver(){
+        public void onReceive(Context context,Intent intent){
+            if(!LocalDate.now().equals(today))render();
+        }
+    };
     boolean live;
     int dp(float x){return Math.round(getResources().getDisplayMetrics().density*x);}
     String date(){return today.minusDays(offset).toString();}
@@ -49,8 +50,20 @@ public class MainActivity extends Activity {
         if(b!=null){page=b.getInt("page");offset=b.getInt("offset");}
     }
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putInt("page",page);b.putInt("offset",offset);}
-    protected void onResume(){super.onResume();render();clock.post(refresh);}
-    protected void onPause(){clock.removeCallbacks(refresh);super.onPause();}
+    protected void onResume(){
+        super.onResume();
+        IntentFilter filter=new IntentFilter(Intent.ACTION_DATE_CHANGED);
+        filter.addAction(Intent.ACTION_TIME_CHANGED);
+        filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        registerReceiver(dates,filter);
+        Tracker.connectionChanged=connectionUpdate;
+        render();
+    }
+    protected void onPause(){
+        unregisterReceiver(dates);
+        if(Tracker.connectionChanged==connectionUpdate)Tracker.connectionChanged=null;
+        super.onPause();
+    }
     LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
     LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
     TextView label(String s,float size,int color){
@@ -88,7 +101,7 @@ public class MainActivity extends Activity {
                 AlertDialog dialog=create();
                 Window window=dialog.getWindow();
                 window.setBackgroundDrawable(backdrop.dialog(28));
-                if(Build.VERSION.SDK_INT>=31)window.setBackgroundBlurRadius(dp(24));
+                // The pane is opaque. Window blur before show() also crashes on Android 16.
                 dialog.show();
                 for(int which:new int[]{-1,-2,-3})dialog.getButton(which).setTextColor(MINT);
                 return dialog;
@@ -109,13 +122,22 @@ public class MainActivity extends Activity {
         LinearLayout l=column();l.setBackground(glass(28));
         l.setPadding(dp(19),dp(17),dp(19),dp(17));body.addView(l,-1,-2);gap(body,14);return l;
     }
-    void go(int i){page=i;offset=0;render();}
+    int displayedPage=-1;
+    void go(int i){
+        if(page==i){scroll.smoothScrollTo(0,0);return;}
+        page=i;offset=0;render();
+    }
     void render(){
+        Tracker.flushPending();
+        int previousY=displayedPage==page && scroll!=null?scroll.getScrollY():0;
+        displayedPage=page;
         today=LocalDate.now();live=Tracker.connected;
         root.removeAllViews();
         applyGlass();
         scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOnScrollChangeListener((v,x,y,ox,oy)->Glass.scroll(scroll));
+
+        ScrollView current=scroll;
+        if(previousY>0)current.post(()->current.scrollTo(0,previousY));
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         body=column();body.setPadding(dp(18),dp(15),dp(18),dp(8));scroll.addView(body);
         LinearLayout head=row();body.addView(head);
@@ -131,7 +153,7 @@ public class MainActivity extends Activity {
             dial.addView(new Dial(),-1,dp(240));
             LinearLayout stats=row();dial.addView(stats);
             metric(stats,metres(Math.max(0,goal()-value(date()))),"Remaining");
-            metric(stats,String.valueOf(Tracker.apps(p).size()),"Selected apps");
+            metric(stats,String.valueOf(Tracker.apps(p).size()),"Apps");
             metric(stats,String.valueOf(p.getInt(date()+"+",0)),"Readings");
             gap(dial,14);
             dial.addView(button(empty?"Choose apps to track":!live?"Enable tracking":paused?"Resume tracking":"Pause tracking",empty||!live||paused,()->{
@@ -145,12 +167,24 @@ public class MainActivity extends Activity {
         lp.setMargins(dp(18),dp(6),dp(18),dp(12));root.addView(nav,lp);
         for(int i=0;i<3;i++){
             int j=i;
-            stretch(nav,button(new String[]{"Today","History","Settings"}[i],i==page,()->go(j)));
+            TextView tab=button(new String[]{"Today","History","Settings"}[i],i==page,()->go(j));
+            tab.setSelected(i==page);
+            tab.setPadding(dp(3),dp(6),dp(3),dp(6));
+            tab.setMaxLines(1);
+            tab.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            stretch(nav,tab);
         }
     }
     void metric(LinearLayout r,String s,String title){
         LinearLayout l=column();l.setGravity(17);
-        l.addView(label(s,17,INK));l.addView(label(title,13,DIM));stretch(r,l);
+        TextView number=label(s,17,INK), caption=label(title,13,DIM);
+        for(TextView t:new TextView[]{number,caption}){
+            t.setGravity(Gravity.CENTER);
+            t.setMaxLines(1);
+            t.setAutoSizeTextTypeUniformWithConfiguration(9,t==number?17:13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            l.addView(t,-1,dp(t==number?34:28));
+        }
+        stretch(r,l);
     }
     class Dial extends View{
         Dial(){super(MainActivity.this);setContentDescription(metres(value(date()))+" of "+goal()+" metres");}
@@ -185,7 +219,7 @@ public class MainActivity extends Activity {
     }
     void week(){
         LinearLayout l=card(),r=row();l.addView(r);
-        float sum=0,max=1;
+        float sum=0,max=0.001f;
         for(int i=0;i<7;i++){float n=value(today.minusDays(i).toString());sum+=n;max=Math.max(n,max);}
         stretch(r,label("Last 7 days",18,INK));r.addView(label(metres(sum),16,MINT));
         gap(l,13);LinearLayout bars=row();l.addView(bars);
@@ -202,11 +236,19 @@ public class MainActivity extends Activity {
             cell.setOnClickListener(v->{page=1;offset=index;render();});stretch(bars,cell);
         }
     }
+    TextView dayButton(int step){
+        TextView b=button(step>0?"‹":"›",false,()->{offset+=step;render();});
+        b.setContentDescription(step>0?"Previous day":"Next day");
+        b.setMinWidth(dp(48));
+        b.setEnabled(offset+step>=0 && offset+step<30);
+        if(!b.isEnabled())b.setAlpha(.35f);
+        return b;
+    }
     void history(){
         week();LinearLayout l=card(),r=row();l.addView(r);
-        r.addView(button("‹",false,()->{if(offset<29){offset++;render();}}));
+        r.addView(dayButton(1));
         TextView t=label(today.minusDays(offset).format(DateTimeFormatter.ofPattern("EEE, d MMM")),17,INK);t.setGravity(17);stretch(r,t);
-        r.addView(button("›",false,()->{if(offset>0){offset--;render();}}));
+        r.addView(dayButton(-1));
         l.addView(label(metres(value(date())),32,MINT));
         l.addView(label(p.getInt(date()+"+",0)+" readings   ·   "+p.getInt(date()+"?",0)+" skipped events",14,DIM));
         breakdown();
@@ -214,7 +256,8 @@ public class MainActivity extends Activity {
     void breakdown(){
         LinearLayout l=card();l.addView(label("By app",18,INK));
         List<String> keys=new ArrayList<>();
-        for(String k:p.getAll().keySet())if(k.startsWith(date()+"/"))keys.add(k);
+        String prefix=date()+"/";
+        for(String k:p.getAll().keySet())if(k.startsWith(prefix))keys.add(k);
         keys.sort((a,b)->Float.compare(value(b),value(a)));
         if(keys.isEmpty())l.addView(label("Distances appear here after the first measured scroll.",14,DIM));
         for(String k:keys){
@@ -243,6 +286,7 @@ public class MainActivity extends Activity {
         l=card();l.addView(label("Privacy",19,INK));
         l.addView(label("Up to 30 days of daily app totals and event counts, stored locally. No screen content, account or network access.",14,DIM));
         option(l,"Erase history",()->dialogBuilder().setTitle("Erase all measurements?").setMessage("Your app choices and preferences will stay. This cannot be undone.").setNegativeButton("Cancel",null).setPositiveButton("Erase",(d,w)->{
+            Tracker.flushPending();
             SharedPreferences.Editor e=p.edit();for(String k:p.getAll().keySet())if(Character.isDigit(k.charAt(0)))e.remove(k);e.apply();render();
         }).show());
     }
@@ -261,11 +305,55 @@ public class MainActivity extends Activity {
         }
         Set<String> chosen=new HashSet<>(Tracker.apps(p));chosen.retainAll(names.keySet());
         List<String> ids=new ArrayList<>(names.keySet());ids.sort((a,b)->names.get(a).compareToIgnoreCase(names.get(b)));
-        String[] labels=new String[ids.size()];boolean[] checked=new boolean[ids.size()];
-        for(int i=0;i<ids.size();i++){labels[i]=names.get(ids.get(i));checked[i]=chosen.contains(ids.get(i));}
-        dialogBuilder().setTitle("Choose apps").setMultiChoiceItems(labels,checked,(d,i,on)->{
-            if(on)chosen.add(ids.get(i));else chosen.remove(ids.get(i));
-        }).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
+        ids.sort(Comparator.comparing(id->!chosen.contains(id)));
+        LinearLayout content=column();
+        content.setPadding(dp(16),0,dp(16),0);
+        EditText search=new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("Search apps");
+        search.setHintTextColor(DIM);
+        search.setTextColor(INK);
+        content.addView(search,-1,-2);
+        TextView summary=label("",14,DIM);
+        content.addView(summary);
+        ListView list=new ListView(this);
+        list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        content.addView(list,-1,Math.min(dp(340),getResources().getDisplayMetrics().heightPixels/3));
+        List<String> visible=new ArrayList<>();
+        ArrayAdapter<String> adapter=new ArrayAdapter<String>(new ContextThemeWrapper(this,
+                light?android.R.style.Theme_Material_Light:android.R.style.Theme_Material),
+                android.R.layout.simple_list_item_multiple_choice,visible){
+            public View getView(int pos,View recycled,ViewGroup parent){
+                TextView row=(TextView)super.getView(pos,recycled,parent);
+                row.setText(names.get(getItem(pos)));
+                row.setTextColor(INK);
+                return row;
+            }
+        };
+        list.setAdapter(adapter);
+        Runnable update=()->summary.setText(chosen.size()+" selected   ·   "+(visible.isEmpty()?"No matches":visible.size()+" shown"));
+        Runnable filter=()->{
+            String q=search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            list.clearChoices();
+            visible.clear();
+            for(String id:ids)if(names.get(id).toLowerCase(Locale.ROOT).contains(q)||id.contains(q))visible.add(id);
+            adapter.notifyDataSetChanged();
+            for(int i=0;i<visible.size();i++)if(chosen.contains(visible.get(i)))list.setItemChecked(i,true);
+            list.setSelection(0);
+            update.run();
+        };
+        list.setOnItemClickListener((parent,v,i,id)->{
+            if(list.isItemChecked(i))chosen.add(visible.get(i));else chosen.remove(visible.get(i));
+            update.run();
+        });
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+            public void onTextChanged(CharSequence s,int a,int b,int c){}
+            public void afterTextChanged(android.text.Editable s){filter.run();}
+        });
+        filter.run();
+        dialogBuilder().setTitle("Choose apps").setView(content)
+        .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
             p.edit().putStringSet("apps",chosen).apply();render();
             if(!chosen.isEmpty()&&!Tracker.connected)consent();
         }).show();

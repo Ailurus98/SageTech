@@ -7,7 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.util.StateSet;
 import android.view.View;
-import android.view.ViewGroup;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -83,16 +83,6 @@ final class Glass extends Drawable {
         return new Pane(radius * dp, false, true);
     }
 
-    // Scrolling normally reuses display lists. Only the lenses need a new sampling origin.
-    static void scroll(ViewGroup group) {
-        if (Build.VERSION.SDK_INT < 33) return;
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (child.getBackground() instanceof Pane) child.invalidate();
-            if (child instanceof ViewGroup) scroll((ViewGroup)child);
-        }
-    }
-
     private final class Pane extends Drawable {
         private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final RectF rect = new RectF();
@@ -155,17 +145,8 @@ final class Glass extends Drawable {
                     && getCallback() instanceof View) {
                 View host = (View)getCallback();
                 if (host.getRootView() == viewport.getRootView()) {
-                    // Ignore temporary entry/press transforms in the cached display list.
-                    int left = 0, top = 0;
-                    while (host != viewport && host.getParent() instanceof View) {
-                        left += host.getLeft();
-                        top += host.getTop();
-                        host = (View)host.getParent();
-                        left -= host.getScrollX();
-                        top -= host.getScrollY();
-                    }
-                    if (lens == null || lens.texture != image) lens = new Lens();
-                    brush.setShader(lens.shader(rect, radius, selected, left, top, x, y, pressure));
+                    if (lens == null) lens = new Lens();
+                    brush.setShader(lens.shader(rect, radius, selected, x, y, pressure));
                     canvas.drawRoundRect(rect, radius, radius, brush);
                     return;
                 }
@@ -212,28 +193,23 @@ final class Glass extends Drawable {
 
     // Keep RuntimeShader references out of the classes loaded on Android 6-12.
     private final class Lens {
-        final Bitmap texture = image;
+
         final RuntimeShader shader = new RuntimeShader(program);
 
         Lens() {
-            BitmapShader sample = new BitmapShader(texture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-            sample.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
-            shader.setInputShader("scene", sample);
             shader.setFloatUniform("dp", dp);
             shader.setFloatUniform("light", light ? 1f : 0f);
             shader.setFloatUniform("quiet", quiet ? 1f : 0f);
-            shader.setFloatUniform("scale", texture.getWidth() / (float)viewport.getWidth(),
-                texture.getHeight() / (float)viewport.getHeight());
             shader.setFloatUniform("accent", Color.red(accent) / 255f, Color.green(accent) / 255f,
                 Color.blue(accent) / 255f);
         }
 
-        Shader shader(RectF rect, float radius, boolean selected, float left, float top,
+        Shader shader(RectF rect, float radius, boolean selected,
                       float x, float y, float pressure) {
             shader.setFloatUniform("size", rect.width(), rect.height());
             shader.setFloatUniform("radius", Math.min(radius, Math.min(rect.width(), rect.height()) / 2));
             shader.setFloatUniform("selected", selected ? 1f : 0f);
-            shader.setFloatUniform("origin", left, top);
+
             shader.setFloatUniform("touch", x, y);
             shader.setFloatUniform("pressure", pressure);
             return shader;

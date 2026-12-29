@@ -1,6 +1,6 @@
-# Scrollana 2.1.0
+# Scrollana 2.2.0
 
-[Download the Android test build](https://github.com/Ailurus98/SageTech/releases/tag/v2.1.0)
+[Download the Android test build](https://github.com/Ailurus98/SageTech/releases/tag/v2.2.0)
 
 The liquid glass interface defaults to dark mode. Turn on **Settings → Light glass** for a plain white background. Glass rendering uses the Field Meter shader on Android 13 and newer with a drawable fallback on older devices. See [Field Meter license](FIELD-METER-LICENSE.txt).
 
@@ -16,13 +16,20 @@ The reported vertical DPI converts pixels to metres. A ruler corrects the scale 
 
 Only daily totals, per-app distances, counts and preferences persist. Older days are pruned on the next recorded day. The original arbitrary pixel counter is not migrated.
 
+## Power use
+
+Scrollana processes reported deltas individually and groups save requests into three-second batches during continuous scrolling. It flushes pending data on app changes, screen off, pause, dashboard refresh and normal service shutdown. An abrupt process kill can lose the pending batch. Pausing tracking removes the scroll event subscription. No polling timer runs on the dashboard.
+
+BatchTest replays synthetic events and compares totals, counts and threshold crossings to per-event calculations. Save request counts are not physical writes or battery measurements.
+
 ## Windows build
 
 Set JAVA_HOME to JDK 21 and install Android SDK platform 35 and build-tools 36.0.0. Run .\build.ps1 -SdkRoot "$env:LOCALAPPDATA\Android\Sdk" for the unsigned APK. Use .\build-local.ps1 with an existing Android debug keystore for local testing. Release distribution requires the matching release key for an in-place update of com.example.sagetech.
 
 Run the standalone measurement checks with JDK 21:
 
-    javac -d build app/src/main/java/Motion.java tests/MotionTest.java
+    javac -d build app/src/main/java/Motion.java app/src/main/java/ScrollBatch.java tests/MotionTest.java tests/BatchTest.java
     java -cp build com.example.sagetech.MotionTest
+    java -cp build com.example.sagetech.BatchTest
 
 The original SageTech team project is preserved in Git history.

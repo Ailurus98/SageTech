@@ -10,7 +10,47 @@ import java.time.LocalDate;
 import java.util.*;
 
 public class Tracker extends AccessibilityService implements SharedPreferences.OnSharedPreferenceChangeListener {
-    static volatile boolean connected;
+    // Service, receiver and activity callbacks all run on the main thread.
+    static boolean connected;
+    static Runnable connectionChanged;
+    private static Tracker active;
+    private final ScrollBatch batch=new ScrollBatch();
+    private final Runnable save=this::flush;
+    private final Runnable dismiss=this::hide;
+    private Set<String> selected=Collections.emptySet();
+    private boolean nudges;
+    private int goal;
+    private float dpi;
+    private long midnight;
+    private String day;
+    private String source,sourcePackage,sourceClass;
+    private int sourceWindow;
+    private final BroadcastReceiver changes=new BroadcastReceiver(){
+        public void onReceive(Context c,Intent i){
+            flush();
+            midnight=0;
+            motion=new Motion();
+            hide();
+        }
+    };
+    static void flushPending(){if(active!=null)active.flush();}
+    private void flush(){
+        if(!batch.pending)return;
+        handler.removeCallbacks(save);
+        String date=batch.day;
+        SharedPreferences.Editor e=prefs.edit()
+            .putFloat(date,batch.total).putInt(date+"+",batch.readings)
+            .putInt(date+"?",batch.skipped);
+        if(batch.appTotal>0)e.putFloat(date+"/"+batch.pkg,batch.appTotal);
+        batch.clear();
+        e.apply();
+    }
+    private void readOptions(){
+        goal=prefs.getInt("goal",50);
+        nudges=prefs.getBoolean("nudges",true);
+        android.util.DisplayMetrics dm=getResources().getDisplayMetrics();
+        dpi=prefs.getFloat("dpi",dm.ydpi>0?dm.ydpi:dm.densityDpi);
+    }
     SharedPreferences prefs;
     Motion motion=new Motion();
     TextView banner;
@@ -20,58 +60,83 @@ public class Tracker extends AccessibilityService implements SharedPreferences.O
     }
     protected void onServiceConnected(){
         prefs=getSharedPreferences("meter",0);
+        if(active!=this){
+            IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_TIME_CHANGED);
+            filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            registerReceiver(changes,filter);
+            active=this;
+        }
         prefs.registerOnSharedPreferenceChangeListener(this);
+        readOptions();
         configure();
         connected=true;
+        if(connectionChanged!=null)connectionChanged.run();
     }
     public void onSharedPreferenceChanged(SharedPreferences p,String k){
         if(k==null || k.equals("apps") || k.equals("paused")) configure();
-        if(!p.getBoolean("nudges",true)) hide();
+        if(k==null || "nudges".equals(k) || "goal".equals(k) || "dpi".equals(k)){
+            readOptions();
+            if(!nudges)hide();
+        }
     }
     void configure(){
+        flush();
         hide();
         motion=new Motion();
         AccessibilityServiceInfo info=getServiceInfo();
         if(info==null)return;
-        Set<String> selected=apps(prefs);
-        info.packageNames=selected.isEmpty() || prefs.getBoolean("paused",false)
+        selected=prefs.getBoolean("paused",false)?Collections.emptySet():apps(prefs);
+        info.eventTypes=selected.isEmpty()?0:AccessibilityEvent.TYPE_VIEW_SCROLLED;
+        info.packageNames=selected.isEmpty()
             ? new String[]{getPackageName()} : selected.toArray(new String[0]);
         setServiceInfo(info);
     }
     public void onAccessibilityEvent(AccessibilityEvent event){
-        if(prefs==null || event.getEventType()!=AccessibilityEvent.TYPE_VIEW_SCROLLED || prefs.getBoolean("paused",false)) return;
+        if(prefs==null || event.getEventType()!=AccessibilityEvent.TYPE_VIEW_SCROLLED || selected.isEmpty()) return;
         String pkg=String.valueOf(event.getPackageName());
-        if(!apps(prefs).contains(pkg))return;
+        if(!selected.contains(pkg))return;
         android.util.DisplayMetrics dm=getResources().getDisplayMetrics();
         int dy=event.getScrollDeltaY();
         if(dy==-1 && event.getScrollDeltaX()!=-1 && event.getScrollDeltaX()!=0)return;
-        int pixels=motion.sample(pkg+":"+event.getWindowId()+":"+event.getClassName(),event.getEventTime(),event.getScrollY(),dy,dm.heightPixels);
+        String type=String.valueOf(event.getClassName());
+        if(!pkg.equals(sourcePackage) || sourceWindow!=event.getWindowId() || !type.equals(sourceClass)){
+            sourcePackage=pkg; sourceClass=type; sourceWindow=event.getWindowId();
+            source=pkg+":"+sourceWindow+":"+type;
+        }
+        int pixels=motion.sample(source,event.getEventTime(),event.getScrollY(),dy,dm.heightPixels);
         if(pixels==0)return;
-        String day=LocalDate.now().toString();
-        if(!day.equals(prefs.getString("date",""))){
-            SharedPreferences.Editor clean=prefs.edit().putString("date",day);
-            String cutoff=LocalDate.now().minusDays(29).toString();
-            for(String key:prefs.getAll().keySet())
-                if(key.length()>=10 && Character.isDigit(key.charAt(0)) && key.compareTo(cutoff)<0)clean.remove(key);
-            clean.apply();
+        if(System.currentTimeMillis()>=midnight){
+            flush();
+            java.time.ZonedDateTime now=java.time.ZonedDateTime.now();
+            LocalDate date=now.toLocalDate();
+            day=date.toString();
+            midnight=date.plusDays(1).atStartOfDay(now.getZone()).toInstant().toEpochMilli();
+            if(!day.equals(prefs.getString("date",""))){
+                SharedPreferences.Editor clean=prefs.edit().putString("date",day);
+                String cutoff=date.minusDays(29).toString();
+                for(String key:prefs.getAll().keySet())
+                    if(key.length()>=10 && Character.isDigit(key.charAt(0)) && key.compareTo(cutoff)<0)clean.remove(key);
+                clean.apply();
+            }
         }
-        if(pixels<0){
-            prefs.edit().putInt(day+"?",prefs.getInt(day+"?",0)+1).apply();
-            return;
+        if(!batch.matches(day,pkg)){
+            flush();
+            batch.begin(day,pkg,prefs.getFloat(day,0),prefs.getFloat(day+"/"+pkg,0),
+                prefs.getInt(day+"+",0),prefs.getInt(day+"?",0));
+            handler.postDelayed(save,ScrollBatch.INTERVAL_MS);
         }
-        float old=prefs.getFloat(day,0), distance=pixels/prefs.getFloat("dpi",dm.ydpi>0?dm.ydpi:dm.densityDpi)*0.0254f;
-        float total=old+distance;
-        prefs.edit().putFloat(day,total).putFloat(day+"/"+pkg,prefs.getFloat(day+"/"+pkg,0)+distance)
-            .putInt(day+"+",prefs.getInt(day+"+",0)+1).apply();
-        int goal=prefs.getInt("goal",50);
-        if(prefs.getBoolean("nudges",true)){
+        float old=batch.total;
+        batch.record(pixels,dpi);
+        float total=batch.total;
+        if(nudges){
             if(old<goal && total>=goal)show("Daily target reached  ·  Take a breather",5000);
             else if(old<goal*.75 && total>=goal*.75)show("75% of your target  ·  Pause a moment",3500);
             else if(old<goal*.5 && total>=goal*.5)show("Halfway through your daily target",2200);
         }
     }
     void hide(){
-        handler.removeCallbacksAndMessages(null);
+        handler.removeCallbacks(dismiss);
         if(banner!=null)getSystemService(WindowManager.class).removeView(banner);
         banner=null;
     }
@@ -96,12 +161,18 @@ public class Tracker extends AccessibilityService implements SharedPreferences.O
         try{
             getSystemService(WindowManager.class).addView(v,lp);
             banner=v;
-            handler.postDelayed(this::hide,duration);
+            handler.postDelayed(dismiss,duration);
         }catch(WindowManager.BadTokenException ignored){}
     }
-    public void onInterrupt(){hide();}
+    public void onInterrupt(){flush();hide();}
     public void onDestroy(){
-        connected=false;
+        flush();
+        if(active==this){
+            unregisterReceiver(changes);
+            active=null;
+            connected=false;
+            if(connectionChanged!=null)connectionChanged.run();
+        }
         if(prefs!=null)prefs.unregisterOnSharedPreferenceChangeListener(this);
         hide();
         super.onDestroy();
