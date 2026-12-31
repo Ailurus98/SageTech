@@ -286,7 +286,7 @@ public class MainActivity extends Activity {
         l=card();l.addView(label("Privacy",19,INK));
         l.addView(label("Up to 30 days of daily app totals and event counts, stored locally. No screen content, account or network access.",14,DIM));
         option(l,"Erase history",()->dialogBuilder().setTitle("Erase all measurements?").setMessage("Your app choices and preferences will stay. This cannot be undone.").setNegativeButton("Cancel",null).setPositiveButton("Erase",(d,w)->{
-            Tracker.flushPending();
+            Tracker.beforeErase();
             SharedPreferences.Editor e=p.edit();for(String k:p.getAll().keySet())if(Character.isDigit(k.charAt(0)))e.remove(k);e.apply();render();
         }).show());
     }

@@ -1,6 +1,6 @@
-# Scrollana 2.2.0
+# Scrollana 2.3.0
 
-[Download the Android test build](https://github.com/Ailurus98/SageTech/releases/tag/v2.2.0)
+[Download the Android test build](https://github.com/Ailurus98/SageTech/releases/tag/v2.3.0)
 
 The liquid glass interface defaults to dark mode. Turn on **Settings → Light glass** for a plain white background. Glass rendering uses the Field Meter shader on Android 13 and newer with a drawable fallback on older devices. See [Field Meter license](FIELD-METER-LICENSE.txt).
 
@@ -20,16 +20,20 @@ Only daily totals, per-app distances, counts and preferences persist. Older days
 
 Scrollana processes reported deltas individually and groups save requests into three-second batches during continuous scrolling. It flushes pending data on app changes, screen off, pause, dashboard refresh and normal service shutdown. An abrupt process kill can lose the pending batch. Pausing tracking removes the scroll event subscription. No polling timer runs on the dashboard.
 
-BatchTest replays synthetic events and compares totals, counts and threshold crossings to per-event calculations. Save request counts are not physical writes or battery measurements.
+The Rust tests cover position fallback, stale events, jump rejection, thresholds, restoration and a simulated minute of measurements. They do not measure battery life.
+
+## Rust tracking engine
+
+The Rust engine keeps the existing Android package and storage format. Rust handles motion, distance, counts and break thresholds. Android handles consent, source changes, local day boundaries, persistence, timer scheduling, banners and the glass interface. Each app or day switch saves the previous batch before loading the next. Erasing history also clears position continuity.
 
 ## Windows build
 
-Set JAVA_HOME to JDK 21 and install Android SDK platform 35 and build-tools 36.0.0. Run .\build.ps1 -SdkRoot "$env:LOCALAPPDATA\Android\Sdk" for the unsigned APK. Use .\build-local.ps1 with an existing Android debug keystore for local testing. Release distribution requires the matching release key for an in-place update of com.example.sagetech.
+Install stable Rust via rustup, JDK 21, Android SDK platform 35 and build-tools 36.0.0. Set JAVA_HOME to the JDK. The native build uses the bundled rust-lld linker.
 
-Run the standalone measurement checks with JDK 21:
+    rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+    cargo test --locked --manifest-path native/Cargo.toml
+    .\build.ps1 -SdkRoot "$env:LOCALAPPDATA\Android\Sdk"
 
-    javac -d build app/src/main/java/Motion.java app/src/main/java/ScrollBatch.java tests/MotionTest.java tests/BatchTest.java
-    java -cp build com.example.sagetech.MotionTest
-    java -cp build com.example.sagetech.BatchTest
+Use .\build-local.ps1 with an existing Android debug keystore for a signed test build. Updating an installation requires the same signing key.
 
 The original SageTech team project is preserved in Git history.

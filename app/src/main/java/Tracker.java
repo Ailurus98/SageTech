@@ -14,7 +14,8 @@ public class Tracker extends AccessibilityService implements SharedPreferences.O
     static boolean connected;
     static Runnable connectionChanged;
     private static Tracker active;
-    private final ScrollBatch batch=new ScrollBatch();
+    private static final int SAVE_MS=3000;
+    private String pendingPackage;
     private final Runnable save=this::flush;
     private final Runnable dismiss=this::hide;
     private Set<String> selected=Collections.emptySet();
@@ -23,26 +24,34 @@ public class Tracker extends AccessibilityService implements SharedPreferences.O
     private float dpi;
     private long midnight;
     private String day;
-    private String source,sourcePackage,sourceClass;
+    private String sourcePackage,sourceClass;
     private int sourceWindow;
     private final BroadcastReceiver changes=new BroadcastReceiver(){
         public void onReceive(Context c,Intent i){
             flush();
             midnight=0;
-            motion=new Motion();
+            Meter.reset();
             hide();
         }
     };
     static void flushPending(){if(active!=null)active.flush();}
+    static void beforeErase(){
+        if(active!=null){
+            active.flush();
+            active.hide();
+            active.midnight=0;
+            Meter.reset();
+        }
+    }
     private void flush(){
-        if(!batch.pending)return;
+        if(pendingPackage==null)return;
         handler.removeCallbacks(save);
-        String date=batch.day;
+        String date=day;
         SharedPreferences.Editor e=prefs.edit()
-            .putFloat(date,batch.total).putInt(date+"+",batch.readings)
-            .putInt(date+"?",batch.skipped);
-        if(batch.appTotal>0)e.putFloat(date+"/"+batch.pkg,batch.appTotal);
-        batch.clear();
+            .putFloat(date,Meter.total()).putInt(date+"+",Meter.readings())
+            .putInt(date+"?",Meter.skipped());
+        if(Meter.appTotal()>0)e.putFloat(date+"/"+pendingPackage,Meter.appTotal());
+        pendingPackage=null;
         e.apply();
     }
     private void readOptions(){
@@ -52,7 +61,7 @@ public class Tracker extends AccessibilityService implements SharedPreferences.O
         dpi=prefs.getFloat("dpi",dm.ydpi>0?dm.ydpi:dm.densityDpi);
     }
     SharedPreferences prefs;
-    Motion motion=new Motion();
+
     TextView banner;
     final android.os.Handler handler=new android.os.Handler();
     static Set<String> apps(SharedPreferences p){
@@ -83,7 +92,7 @@ public class Tracker extends AccessibilityService implements SharedPreferences.O
     void configure(){
         flush();
         hide();
-        motion=new Motion();
+        Meter.reset();
         AccessibilityServiceInfo info=getServiceInfo();
         if(info==null)return;
         selected=prefs.getBoolean("paused",false)?Collections.emptySet():apps(prefs);
@@ -98,16 +107,15 @@ public class Tracker extends AccessibilityService implements SharedPreferences.O
         if(!selected.contains(pkg))return;
         android.util.DisplayMetrics dm=getResources().getDisplayMetrics();
         int dy=event.getScrollDeltaY();
-        if(dy==-1 && event.getScrollDeltaX()!=-1 && event.getScrollDeltaX()!=0)return;
+
         String type=String.valueOf(event.getClassName());
         if(!pkg.equals(sourcePackage) || sourceWindow!=event.getWindowId() || !type.equals(sourceClass)){
             sourcePackage=pkg; sourceClass=type; sourceWindow=event.getWindowId();
-            source=pkg+":"+sourceWindow+":"+type;
+            Meter.reset();
         }
-        int pixels=motion.sample(source,event.getEventTime(),event.getScrollY(),dy,dm.heightPixels);
-        if(pixels==0)return;
         if(System.currentTimeMillis()>=midnight){
             flush();
+            Meter.reset();
             java.time.ZonedDateTime now=java.time.ZonedDateTime.now();
             LocalDate date=now.toLocalDate();
             day=date.toString();
@@ -120,19 +128,20 @@ public class Tracker extends AccessibilityService implements SharedPreferences.O
                 clean.apply();
             }
         }
-        if(!batch.matches(day,pkg)){
+        int pixels=Meter.sample(event.getEventTime(),event.getScrollY(),dy,event.getScrollDeltaX(),dm.heightPixels);
+        if(pixels==0)return;
+        if(!pkg.equals(pendingPackage)){
             flush();
-            batch.begin(day,pkg,prefs.getFloat(day,0),prefs.getFloat(day+"/"+pkg,0),
+            pendingPackage=pkg;
+            Meter.begin(prefs.getFloat(day,0),prefs.getFloat(day+"/"+pkg,0),
                 prefs.getInt(day+"+",0),prefs.getInt(day+"?",0));
-            handler.postDelayed(save,ScrollBatch.INTERVAL_MS);
+            handler.postDelayed(save,SAVE_MS);
         }
-        float old=batch.total;
-        batch.record(pixels,dpi);
-        float total=batch.total;
+        int threshold=Meter.record(pixels,dpi,goal);
         if(nudges){
-            if(old<goal && total>=goal)show("Daily target reached  ·  Take a breather",5000);
-            else if(old<goal*.75 && total>=goal*.75)show("75% of your target  ·  Pause a moment",3500);
-            else if(old<goal*.5 && total>=goal*.5)show("Halfway through your daily target",2200);
+            if(threshold==100)show("Daily target reached  ·  Take a breather",5000);
+            else if(threshold==75)show("75% of your target  ·  Pause a moment",3500);
+            else if(threshold==50)show("Halfway through your daily target",2200);
         }
     }
     void hide(){

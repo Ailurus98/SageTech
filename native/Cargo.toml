@@ -1,0 +1,15 @@
+[package]
+name = "scrollana"
+version = "2.3.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+spin = { version = "0.9.8", default-features = false, features = ["spin_mutex"] }
+
+[profile.release]
+panic = "abort"
+lto = true
+strip = true
