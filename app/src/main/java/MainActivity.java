@@ -159,6 +159,10 @@ public class MainActivity extends Activity {
             dial.addView(button(empty?"Choose apps to track":!live?"Enable tracking":paused?"Resume tracking":"Pause tracking",empty||!live||paused,()->{
                 if(empty)picker();else if(!live)consent();else toggle("paused",false);
             }),-1,-2);
+            if(!empty){
+                gap(dial,8);
+                dial.addView(button("Manage apps",false,this::picker),-1,-2);
+            }
             if(empty||!live)dial.addView(label(empty?"Pick the feeds you want to measure. Your data stays on this phone.":"Android accessibility access is needed to receive scroll distances.",13,DIM));
             week();breakdown();
         }
@@ -275,7 +279,7 @@ public class MainActivity extends Activity {
         LinearLayout l=card();
         option(l,"Light glass   ·   "+(light?"On":"Off"),()->toggle("light",false));
         gap(l,12);l.addView(label("Tracking",19,INK));
-        option(l,"Tracked apps   ·   "+Tracker.apps(p).size(),this::picker);
+        option(l,"Manage apps   ·   "+Tracker.apps(p).size(),this::picker);
         option(l,live?"Manage accessibility access":"Enable tracking",this::consent);
         option(l,"Daily target   ·   "+goal()+" m",()->number(false));
         option(l,"Break reminders   ·   "+(p.getBoolean("nudges",true)?"On":"Off"),()->toggle("nudges",true));
@@ -314,7 +318,10 @@ public class MainActivity extends Activity {
         search.setHintTextColor(DIM);
         search.setTextColor(INK);
         content.addView(search,-1,-2);
-        TextView summary=label("",14,DIM);
+        LinearLayout tabs=row();
+        content.addView(tabs,-1,-2);
+        int[] mode={0};
+        TextView summary=label("",13,DIM);
         content.addView(summary);
         ListView list=new ListView(this);
         list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
@@ -331,28 +338,71 @@ public class MainActivity extends Activity {
             }
         };
         list.setAdapter(adapter);
-        Runnable update=()->summary.setText(chosen.size()+" selected   ·   "+(visible.isEmpty()?"No matches":visible.size()+" shown"));
+        Runnable update=()->summary.setText(chosen.size()+" tracked   ·   "+(ids.size()-chosen.size())+" excluded"+(visible.isEmpty()?"   ·   No matches":""));
         Runnable filter=()->{
             String q=search.getText().toString().trim().toLowerCase(Locale.ROOT);
             list.clearChoices();
             visible.clear();
-            for(String id:ids)if(names.get(id).toLowerCase(Locale.ROOT).contains(q)||id.contains(q))visible.add(id);
+            for(String id:ids){
+                if(mode[0]!=0 && (mode[0]==1)!=chosen.contains(id))continue;
+                if(names.get(id).toLowerCase(Locale.ROOT).contains(q)||id.toLowerCase(Locale.ROOT).contains(q))visible.add(id);
+            }
             adapter.notifyDataSetChanged();
             for(int i=0;i<visible.size();i++)if(chosen.contains(visible.get(i)))list.setItemChecked(i,true);
             list.setSelection(0);
             update.run();
         };
+        TextView[] filters=new TextView[3];
+        for(int i=0;i<3;i++){
+            int index=i;
+            TextView tab=label(new String[]{"All","Tracked","Excluded"}[i],14,INK);
+            filters[i]=tab;
+            tab.setMinHeight(dp(48));
+            tab.setGravity(Gravity.CENTER);
+            tab.setOnClickListener(v->{
+                mode[0]=index;
+                for(int j=0;j<filters.length;j++){
+                    filters[j].setSelected(index==j);
+                    filters[j].setTextColor(index==j?(light?Color.WHITE:0xff092621):INK);
+                    GradientDrawable g=new GradientDrawable();
+                    g.setColor(index==j?MINT:Color.TRANSPARENT);
+                    g.setCornerRadius(dp(24));
+                    filters[j].setBackground(g);
+                }
+                filter.run();
+            });
+            stretch(tabs,tab);
+        }
+        filters[0].performClick();
         list.setOnItemClickListener((parent,v,i,id)->{
-            if(list.isItemChecked(i))chosen.add(visible.get(i));else chosen.remove(visible.get(i));
-            update.run();
+            String pkg=visible.get(i);
+            if(list.isItemChecked(i))chosen.add(pkg);else chosen.remove(pkg);
+            if(mode[0]==0)update.run();
+            else{
+                int first=list.getFirstVisiblePosition();
+                int top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();
+                filter.run();
+                list.setSelectionFromTop(first,top);
+            }
         });
+        LinearLayout bulk=row();
+        content.addView(bulk,-1,-2);
+        for(boolean add:new boolean[]{true,false}){
+            TextView action=label(add?"Track shown":"Exclude shown",14,MINT);
+            action.setGravity(Gravity.CENTER);
+            action.setMinHeight(dp(48));
+            action.setOnClickListener(v->{
+                if(add)chosen.addAll(visible);else chosen.removeAll(visible);
+                filter.run();
+            });
+            stretch(bulk,action);
+        }
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
             public void onTextChanged(CharSequence s,int a,int b,int c){}
             public void afterTextChanged(android.text.Editable s){filter.run();}
         });
-        filter.run();
-        dialogBuilder().setTitle("Choose apps").setView(content)
+        dialogBuilder().setTitle("Track checked apps").setView(content)
         .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
             p.edit().putStringSet("apps",chosen).apply();render();
             if(!chosen.isEmpty()&&!Tracker.connected)consent();

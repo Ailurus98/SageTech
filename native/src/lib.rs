@@ -14,6 +14,7 @@ struct Sample {
     ms: i64,
     y: i32,
     dy: i32,
+    max_y: i32,
 }
 
 #[derive(Default)]
@@ -27,16 +28,33 @@ impl Motion {
             return 0;
         }
         let mut change = 0;
+        let mut stable = false;
         if let Some(prev) = self.previous {
             if s.ms < prev.ms || (s.ms == prev.ms && s.y == prev.y && s.dy == prev.dy) {
                 return 0;
             }
-            if s.ms - prev.ms < 1500 && s.y >= 0 && prev.y >= 0 {
+            let age = s.ms - prev.ms;
+            let bounded = s.max_y > 0 && prev.max_y > 0;
+            // Virtual lists may publish a moving upper bound (offset plus
+            // a constant margin). This preserves position continuity on reversal.
+            let moving_bound = bounded
+                && s.max_y > s.y
+                && prev.max_y > prev.y
+                && i64::from(s.max_y) - i64::from(s.y) == i64::from(prev.max_y) - i64::from(prev.y);
+            let valid = s.y >= 0
+                && prev.y >= 0
+                && (!bounded
+                    || moving_bound
+                    || (s.max_y == prev.max_y && s.y <= s.max_y && prev.y <= prev.max_y));
+            if age < 1500 && valid {
                 change = s.y - prev.y;
+                // Use positions for coalesced callbacks only on a continuous,
+                // bounded surface. A list resize must not become scroll distance.
+                stable =
+                    bounded && !moving_bound && (1..=500).contains(&age) && change.abs() <= height;
             }
         }
-        // Android uses -1 for unavailable deltas. Never bridge a horizontal swipe.
-        if s.dy == -1 && dx != -1 && dx != 0 {
+        if matches!(s.dy, -1 | 0) && dx != -1 && dx != 0 {
             self.previous = None;
             return 0;
         }
@@ -45,6 +63,14 @@ impl Motion {
             if change == 0 {
                 return -1;
             }
+            change
+        } else if stable
+            && (s.dy == 0
+                || (change.signum() == s.dy.signum()
+                    && change.unsigned_abs() > s.dy.unsigned_abs()))
+        {
+            // A partial delta and the offset change describe the same movement.
+            // Never add them together or cancel a reversal.
             change
         } else {
             s.dy
@@ -113,8 +139,11 @@ pub extern "system" fn Java_com_example_sagetech_Meter_sample(
     dy: i32,
     dx: i32,
     height: i32,
+    max_y: i32,
 ) -> i32 {
-    MOTION.lock().sample(Sample { ms, y, dy }, dx, height)
+    MOTION
+        .lock()
+        .sample(Sample { ms, y, dy, max_y }, dx, height)
 }
 #[no_mangle]
 pub extern "system" fn Java_com_example_sagetech_Meter_begin(
@@ -163,7 +192,16 @@ pub extern "system" fn Java_com_example_sagetech_Meter_skipped(_: usize, _: usiz
 mod tests {
     use super::*;
     fn sample(m: &mut Motion, ms: i64, y: i32, dy: i32) -> i32 {
-        m.sample(Sample { ms, y, dy }, 0, 1000)
+        m.sample(
+            Sample {
+                ms,
+                y,
+                dy,
+                max_y: -1,
+            },
+            0,
+            1000,
+        )
     }
     #[test]
     fn positions_reversal_duplicate_and_idle() {
@@ -197,6 +235,7 @@ mod tests {
         assert_eq!(
             m.sample(
                 Sample {
+                    max_y: -1,
                     ms: 2,
                     y: 200,
                     dy: -1
@@ -235,10 +274,10 @@ mod tests {
         assert_eq!(Java_com_example_sagetech_Meter_appTotal(0, 0), 2.);
         assert_eq!(Java_com_example_sagetech_Meter_readings(0, 0), 21);
         assert_eq!(Java_com_example_sagetech_Meter_skipped(0, 0), 4);
-        Java_com_example_sagetech_Meter_sample(0, 0, 1, 25, -1, 0, 1000);
+        Java_com_example_sagetech_Meter_sample(0, 0, 1, 25, -1, 0, 1000, -1);
         Java_com_example_sagetech_Meter_reset(0, 0);
         assert_eq!(
-            Java_com_example_sagetech_Meter_sample(0, 0, 2, 75, -1, 0, 1000),
+            Java_com_example_sagetech_Meter_sample(0, 0, 2, 75, -1, 0, 1000, -1),
             -1
         );
     }
@@ -265,6 +304,95 @@ mod tests {
             assert_eq!(b.readings + b.skipped, hz * 60);
             assert_eq!(b.total, b.app);
             assert!((b.total - reference).abs() < 0.0001);
+        }
+    }
+    #[test]
+    fn coalesced_offsets_recover_known_travel() {
+        let mut m = Motion::default();
+        let mut sum = 0;
+        for (ms, y, dy, expected) in [
+            (0, 100, 0, 0),
+            (80, 180, 20, 80),
+            (160, 240, 0, 60),
+            (240, 200, -10, 40),
+            (320, 220, 20, 20),
+            (400, 220, 0, 0),
+        ] {
+            let px = m.sample(
+                Sample {
+                    ms,
+                    y,
+                    dy,
+                    max_y: 900,
+                },
+                0,
+                1000,
+            );
+            assert_eq!(px, expected);
+            sum += px;
+        }
+        assert_eq!(sum, 200);
+    }
+    #[test]
+    fn resized_stale_and_unbounded_offsets_are_not_amplified() {
+        let mut m = Motion::default();
+        for (ms, y, dy, max_y, expected) in [
+            (0, 0, 0, 800, 0),
+            (60, 400, 5, 900, 5),
+            (120, 500, -5, 900, 5),
+            (800, 660, 10, 900, 10),
+            (860, 750, 0, -1, 0),
+            (920, 1700, 0, 900, 0),
+            (980, 400, -1, 900, -1),
+            (1040, 500, -1, 1800, -1),
+        ] {
+            assert_eq!(m.sample(Sample { ms, y, dy, max_y }, 0, 1000), expected);
+        }
+    }
+    #[test]
+    fn zero_vertical_carousel_cannot_bridge_offsets() {
+        let mut m = Motion::default();
+        for (ms, y, dx) in [(0, 10, 0), (100, 300, 50), (200, 50, 0)] {
+            assert_eq!(
+                m.sample(
+                    Sample {
+                        ms,
+                        y,
+                        dy: 0,
+                        max_y: 1000
+                    },
+                    dx,
+                    1000
+                ),
+                0
+            );
+        }
+    }
+    #[test]
+    fn moving_range_from_android_settings() {
+        let mut m = Motion::default();
+        for (ms, y, expected) in [
+            (0, 1643, -1),
+            (136, 2539, 896),
+            (415, 3000, 461),
+            (941, 4039, 1039),
+            (1022, 4619, 580),
+            (2313, 4594, 25),
+            (2431, 4552, 42),
+        ] {
+            assert_eq!(
+                m.sample(
+                    Sample {
+                        ms,
+                        y,
+                        dy: -1,
+                        max_y: y + 100
+                    },
+                    -1,
+                    2280
+                ),
+                expected
+            );
         }
     }
 }

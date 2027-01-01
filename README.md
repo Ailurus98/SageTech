@@ -1,6 +1,6 @@
-# Scrollana 2.3.0
+# Scrollana 2.3.1
 
-[Download the Android test build](https://github.com/Ailurus98/SageTech/releases/tag/v2.3.0)
+[Download the Android test build](https://github.com/Ailurus98/SageTech/releases/tag/v2.3.1)
 
 The liquid glass interface defaults to dark mode. Turn on **Settings → Light glass** for a plain white background. Glass rendering uses the Field Meter shader on Android 13 and newer with a drawable fallback on older devices. See [Field Meter license](FIELD-METER-LICENSE.txt).
 
@@ -8,9 +8,13 @@ A local Android scroll-distance meter for Android 9 and later. Choose apps, revi
 
 The default target is 50 metres per local day. Settings lets you change it, calibrate against a physical ruler, disable reminders, or erase measurements. Non-interactive accessibility banners appear when crossing 50%, 75% and 100%. No separate draw-over-apps or Internet permission is requested.
 
+## Choosing apps
+
+Open **Today → Manage apps** to search and filter by All, Tracked or Excluded. Only checked apps are tracked. Track shown and Exclude shown apply to the current results. Tap Save to apply changes. Excluding every app stops scroll event delivery and keeps your history.
+
 ## What counts
 
-The meter sums absolute vertical content displacement, including momentum, reversals and programmatic movement. It uses Android pixel deltas first. When unavailable, it compares recent nonnegative positions within the same package, window and view class. It drops exact repeated samples, resets position continuity after 1.5 seconds, and rejects single jumps beyond three display heights. It ignores visible row counts. Skipped events are diagnostic counts, not estimates of lost distance.
+The meter sums absolute vertical content displacement, including momentum, reversals and programmatic movement. It uses Android pixel deltas and checks recent positions on lists with stable bounds to recover partial or zero deltas. When unavailable, it compares recent nonnegative positions within the same package, window and view class. It drops exact repeated samples, resets position continuity after 1.5 seconds, and rejects single jumps beyond three display heights. It ignores visible row counts. Skipped events are diagnostic counts, not estimates of lost distance.
 
 The reported vertical DPI converts pixels to metres. A ruler corrects the scale for future readings. Apps can coalesce or omit events, recycle positions, or report several lists under the same class. These limitations can cause both undercounts and overcounts. This is not finger travel or a clinical measure.
 

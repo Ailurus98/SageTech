@@ -5,7 +5,7 @@ final class Meter {
     static { System.loadLibrary("scrollana"); }
     private Meter() {}
     static native void reset();
-    static native int sample(long time,int y,int dy,int dx,int height);
+    static native int sample(long time,int y,int dy,int dx,int height,int maxY);
     static native void begin(float total,float appTotal,int readings,int skipped);
     static native int record(int pixels,float dpi,int goal);
     static native float total();

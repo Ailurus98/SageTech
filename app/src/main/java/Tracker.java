@@ -128,7 +128,7 @@ public class Tracker extends AccessibilityService implements SharedPreferences.O
                 clean.apply();
             }
         }
-        int pixels=Meter.sample(event.getEventTime(),event.getScrollY(),dy,event.getScrollDeltaX(),dm.heightPixels);
+        int pixels=Meter.sample(event.getEventTime(),event.getScrollY(),dy,event.getScrollDeltaX(),dm.heightPixels,event.getMaxScrollY());
         if(pixels==0)return;
         if(!pkg.equals(pendingPackage)){
             flush();
